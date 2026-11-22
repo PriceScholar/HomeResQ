@@ -1,6 +1,6 @@
 import {NextResponse} from 'next/server';
 import {isAuthenticated,checkOrigin} from '../../../lib/auth';
-import {invoiceBankDefaults,bootstrap,defaults,readSettings,saveRecord,fetchRecord,listRecords,deleteRecord,nextNumber,validateDoc,totals,validateExpense,validatePayment,restoreIssuedNumber} from '../../../lib/store';
+import {invoiceBankDefaults,bootstrap,defaults,readSettings,saveRecord,fetchRecord,listRecords,deleteRecord,nextNumber,normalizeInvoiceNumber,reserveManualInvoiceNumber,validateDoc,totals,validateExpense,validatePayment,restoreIssuedNumber} from '../../../lib/store';
 import {pdfBytes} from '../../../lib/pdf';
 import {randomUUID} from 'node:crypto';
 export const runtime='nodejs';
@@ -23,7 +23,9 @@ async function handle(request,method,context){
    if(p.length===1&&method==='GET')return json(await listRecords('documents'));
    if(p.length===1&&method==='POST'){
     const d=validateDoc(await body());const id=randomUUID();const stamp=when();
-    const r={...d,id,number:await nextNumber(d.type),total:totals(d).total,origin_id:null,created_at:stamp,updated_at:stamp};
+    const requested=d.type==='invoice'?String(d.number||'').trim():'';
+    const assigned=requested?await reserveManualInvoiceNumber(requested):await nextNumber(d.type);
+    const r={...d,id,number:assigned,total:totals(d).total,origin_id:null,created_at:stamp,updated_at:stamp};
     const saved=await saveRecord('documents',id,r);return json(saved,201);
    }
    if(p.length>=2){
@@ -32,7 +34,9 @@ async function handle(request,method,context){
     if(p.length===2&&method==='GET')return json(old);
     if(p.length===2&&method==='PUT'){
       const d=validateDoc(await body());if(d.type!==old.type)return fail('Document type cannot change',422);
-      const saved=await saveRecord('documents',old.id,{...old,...d,number:old.number,total:totals(d).total,updated_at:when()});return json(saved);
+      const requested=old.type==='invoice'?String(d.number||'').trim():'';
+      const number=requested&&normalizeInvoiceNumber(requested).number!==old.number?await reserveManualInvoiceNumber(requested):old.number;
+      const saved=await saveRecord('documents',old.id,{...old,...d,number,total:totals(d).total,updated_at:when()});return json(saved);
     }
     if(p.length===2&&method==='DELETE'){
      await deleteRecord('documents',old.id);
